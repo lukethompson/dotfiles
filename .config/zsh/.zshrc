@@ -14,6 +14,8 @@ SAVEHIST=50000
 fpath+=($ZDOTDIR/prompt)
 autoload -U promptinit; promptinit
 prompt pure
+# Stop pure repeating its path line under Ghostty's shell integration.
+prompt_newline=$'\n'
 
 # =====================================
 # Tools
