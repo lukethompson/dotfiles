@@ -4,7 +4,8 @@ font-family = Hack
 font-size = 14
 font-thicken = true
 
-shell-integration-features = no-cursor
+# Install Ghostty's terminfo on SSH hosts, or fall back to TERM=xterm-256color.
+shell-integration-features = no-cursor,ssh-terminfo,ssh-env
 
 copy-on-select = clipboard
 
