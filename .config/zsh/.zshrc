@@ -1,4 +1,13 @@
 # =====================================
+# History
+# =====================================
+
+# Set here because macOS /etc/zshrc overrides .zshenv.
+HISTFILE="$ZDOTDIR/.zsh_history"
+HISTSIZE=50000
+SAVEHIST=50000
+
+# =====================================
 # Prompt
 # =====================================
 
