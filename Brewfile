@@ -53,6 +53,8 @@ cask "discord"
 cask "figma"
 # Web browser
 cask "firefox"
+# Monospaced typeface designed for source code
+cask "font-hack"
 # Terminal emulator that uses platform-native UI and GPU acceleration
 cask "ghostty"
 # Web browser
