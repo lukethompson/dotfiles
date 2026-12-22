@@ -19,11 +19,13 @@ prompt pure
 # Tools
 # =====================================
 
-# fnm - Fast Node Manager
-path=(${path:#*/fnm_multishells/*}) # drop inherited multishell dirs; fnm env adds a fresh one
-eval "$(fnm env --use-on-cd --shell zsh)"
-# fzf - command line fuzzy finder
-source <(fzf --zsh)
+if (( $+commands[fnm] )); then
+  path=(${path:#*/fnm_multishells/*}) # drop dirs inherited from the parent shell
+  eval "$(fnm env --use-on-cd --shell zsh)"
+fi
+if (( $+commands[fzf] )); then
+  source <(fzf --zsh)
+fi
 
 # =====================================
 # Aliases

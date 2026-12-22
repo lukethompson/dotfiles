@@ -1,15 +1,13 @@
-# Unique, so nested login shells (herdr panes, zsh -l) do not duplicate the
-# entries brew shellenv prepends again. ~/.zshenv is no help here: a nested
-# shell inherits ZDOTDIR and so never reads it.
+# Drop duplicate PATH entries in nested login shells.
 typeset -U path PATH
 
-# Homebrew (Apple Silicon)
-eval "$(/opt/homebrew/bin/brew shellenv)"
+if [[ -x /opt/homebrew/bin/brew ]]; then
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+fi
 
-# /etc/zprofile runs path_helper, which moves the ~/.local/bin that ~/.zshenv
-# prepended behind the system directories. Put it back in front; typeset -U
-# drops the later duplicate.
-path=("$HOME/.local/bin" $path)
+if [[ -r ~/.orbstack/shell/init.zsh ]]; then
+  source ~/.orbstack/shell/init.zsh
+fi
 
-# OrbStack - command-line tools and integration
-source ~/.orbstack/shell/init.zsh 2>/dev/null || :
+# path_helper, Homebrew and OrbStack all change PATH, so set the order from .zshenv again.
+path=("$HOME/.local/bin" ${path:#$PNPM_HOME/bin} "$PNPM_HOME/bin")

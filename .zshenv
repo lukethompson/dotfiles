@@ -7,8 +7,9 @@ export XDG_CACHE_HOME="$HOME/.cache"
 export EDITOR="code"
 export VISUAL="code"
 
-# zsh
 export ZDOTDIR="$XDG_CONFIG_HOME/zsh"
 
-# Path
-export PATH="$HOME/.local/bin:$PATH"
+export PNPM_HOME="$XDG_DATA_HOME/pnpm"
+
+# pnpm globals go last so they don't shadow other installs.
+path=("$HOME/.local/bin" ${path:#$PNPM_HOME/bin} "$PNPM_HOME/bin")
