@@ -1,3 +1,2 @@
-# Machine-local aliases. Lands here because ~/.config/aliases is a folded
-# symlink into this repo.
+# ~/.config/aliases is symlinked to this repo, so we need to ignore the local file.
 .config/aliases/local
