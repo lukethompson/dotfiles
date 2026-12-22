@@ -573,6 +573,46 @@ check_stow_conflicts() {
   done
 }
 
+check_stow_links() {
+  local target="${1:-$HOME}"
+  local output
+  local links
+  local link
+  local dir
+
+  info "Symlinks a run would add:"
+  if ! has_command stow; then
+    echo "  stow is not installed; links are checked once it is"
+    return
+  fi
+
+  # Without these directories, stow reports directory links, not file links.
+  for dir in "${REAL_DIRS[@]}"; do
+    if [ ! -d "$target/$dir" ]; then
+      echo "  all of them; a run creates the runtime directories first"
+      return
+    fi
+  done
+
+  if ! output="$(stow --dir="$DOTFILES_DIR" --target="$target" --restow --no -v . 2>&1)"; then
+    echo "  listed once the conflicts above are resolved"
+    return
+  fi
+
+  # Ignore links that restow only recreates.
+  links="$(printf '%s\n' "$output" | grep '^LINK: ' | grep -v '(reverts previous action)$' |
+    sed 's/^LINK: \(.*\) => .*/\1/' || true)"
+  if [ -z "$links" ]; then
+    echo "  none"
+    return
+  fi
+  while IFS= read -r link; do
+    printf '  %s/%s\n' "$target" "$link"
+  done <<EOF
+$links
+EOF
+}
+
 check_prompts() {
   local target="${1:-$HOME}"
 
@@ -636,6 +676,8 @@ run_check() {
   check_real_dirs "$target"
   echo
   check_stow_conflicts "$target"
+  echo
+  check_stow_links "$target"
   echo
   check_prompts "$target"
 }
