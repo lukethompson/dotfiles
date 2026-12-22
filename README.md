@@ -1,35 +1,51 @@
-# Luke Thompson's dotfiles
+# Luke's dotfiles
 
-My personal dotfiles for MacOS.
+My personal dotfiles for macOS and Linux (with a [Brewfile](Brewfile) for macOS).
 
 ## What's included
-- Opinionated zsh configuration with the following plugins:
+
+- zsh with the [Pure](https://github.com/sindresorhus/pure/) prompt and some useful plugins:
   - [zsh-autosuggestions](https://github.com/zsh-users/zsh-autosuggestions)
   - [zsh-completions](https://github.com/zsh-users/zsh-completions)
   - [zsh-syntax-highlighting](https://github.com/zsh-users/zsh-syntax-highlighting)
-- [Pure](https://github.com/sindresorhus/pure/) prompt
-- Git configuration, including a global gitignore
+- [Homebrew](https://brew.sh/) packages listed in the [Brewfile](Brewfile)
 - [Ghostty](https://ghostty.org/) configuration
-- [Homebrew](https://brew.sh/) package manager for MacOS, plus the tools and packages I use — check out
-  the [Brewfile](https://github.com/lukethompson/dotfiles/blob/main/Brewfile)
+
+## Requirements
+
+### macOS
+
+You'll need an Apple Silicon Mac. Once you've cloned the repo, run `bootstrap.sh` to do the rest. It
+installs the Homebrew packages and Node, links the dotfiles, and offers to set up GitHub access.
+
+### Linux
+
+This _should_ work on most distros, but `bootstrap.sh` only links the dotfiles. You'll need to
+install everything else yourself and make zsh your login shell. The bare minimum is:
+
+- `git`
+- `stow`
+- `zsh`
 
 ## Installation
 
 ```bash
-# Clone the repository into your home directory
 git clone https://github.com/lukethompson/dotfiles.git
 cd dotfiles
-# Bootstrap the machine: submodules, Homebrew, symlinks, git identity, GitHub SSH key,
-# Brewfile packages and Node.
+# Optional: see what a run would change first
+./bootstrap.sh --check
 ./bootstrap.sh
 ```
 
-`bootstrap.sh` is idempotent — it skips anything already installed, so it is safe to
-re-run after updating the Brewfile. It doesn't upgrade installed packages; run
-`brew upgrade` for that.
+Run `bootstrap.sh` as your own user, not root. It backs up any conflicting files before linking the
+dotfiles. It's safe to re-run at any time.
+
+Open a new terminal after setup to load the new configuration.
 
 ## Local files
-You can add untracked local files to provide some machine-specific customizations. Currently the following files are supported:
+
+Machine-specific settings go in these untracked files:
+
 - `~/.config/aliases/local`
 - `~/.config/zsh/.zshrc.local`
 - `~/.gitconfig` — your git identity, written by `bootstrap.sh`
