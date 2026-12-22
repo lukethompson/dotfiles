@@ -9,27 +9,130 @@ RED='\033[0;31m'
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Same value .zshenv sets, which isn't linked yet on a fresh machine. brew trust
-# saves under this path, so without it later shells wouldn't see the trust.
-export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+# Match .zshenv, which may not be linked yet. brew trust saves its state here.
+export XDG_CONFIG_HOME="$HOME/.config"
 
 CHECK_MODE=false
+PLATFORM=""
 BUNDLE_FAILED=false
 SSH_KEY_CREATED=false
 STOW_CONFLICTS=()
 STOW_ERROR=""
 
-# Directories apps write to at runtime (zsh history, compdump), relative to the
-# target. They must exist before stowing, or stow replaces each with a single
-# symlink and those writes land in the repo.
+# Create these before stowing so runtime writes don't land in the repo.
 REAL_DIRS=(.config .config/zsh)
+
+LINUX_COMMANDS=(git stow zsh)
 
 info() { echo -e "${BLUE}$1${NOCOLOR}"; }
 success() { echo -e "${GREEN}$1${NOCOLOR}"; }
 error() { echo -e "${RED}$1${NOCOLOR}" >&2; }
 
-# Moves a path to a timestamped backup and prints the new path. The counter
-# stops two backups in the same second from overwriting each other.
+has_command() { command -v "$1" &>/dev/null; }
+
+unsupported() {
+  error "Unsupported system: $1"
+  error "These dotfiles support Apple Silicon macOS and Linux."
+  exit 1
+}
+
+detect_platform() {
+  local os
+  local arch
+
+  if [ "$(id -u)" -eq 0 ]; then
+    error "Run this as your own user, not root."
+    exit 1
+  fi
+
+  os="$(uname -s)"
+  case "$os" in
+    Darwin)
+      arch="$(uname -m)"
+      [ "$arch" = arm64 ] || unsupported "macOS on $arch"
+      PLATFORM=macos
+      ;;
+    Linux)
+      PLATFORM=linux
+      ;;
+    *)
+      unsupported "$os"
+      ;;
+  esac
+}
+
+missing_commands() {
+  local name
+  local missing=""
+
+  for name in "$@"; do
+    has_command "$name" || missing="$missing $name"
+  done
+  echo "${missing# }"
+}
+
+# xcode-select --install returns before the install finishes, so ask for a re-run.
+require_command_line_tools() {
+  info "Checking for Command Line Tools..."
+  if xcode-select -p &>/dev/null; then
+    success "Command Line Tools are installed"
+    return
+  fi
+
+  xcode-select --install
+  error "Command Line Tools are not installed. Finish the installer that just opened, then re-run this script."
+  exit 1
+}
+
+# This script doesn't install software on Linux.
+require_linux_commands() {
+  local missing
+
+  info "Checking for ${LINUX_COMMANDS[*]}..."
+  missing="$(missing_commands "${LINUX_COMMANDS[@]}")"
+  if [ -n "$missing" ]; then
+    error "Missing: $missing. Install them with your package manager, then re-run this script."
+    exit 1
+  fi
+  success "${LINUX_COMMANDS[*]} are installed"
+}
+
+init_submodules() {
+  info "Fetching zsh plugins and prompt..."
+  git -C "$DOTFILES_DIR" submodule update --init --recursive
+  success "Submodules ready"
+}
+
+install_homebrew() {
+  info "Checking for Homebrew..."
+  # brew isn't on PATH until .zprofile runs.
+  if [ -x /opt/homebrew/bin/brew ]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+    success "Homebrew is already installed"
+    return
+  fi
+
+  info "Installing Homebrew..."
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+
+  if ! has_command brew; then
+    error "Homebrew installation failed: brew not found on PATH"
+    exit 1
+  fi
+
+  success "Homebrew installation complete"
+}
+
+# Installed separately so a Brewfile failure can't block setup.
+install_required_packages() {
+  info "Installing stow and fnm..."
+  # Don't upgrade them if they're already installed.
+  HOMEBREW_NO_INSTALL_UPGRADE=1 brew install stow fnm
+  success "stow and fnm installed"
+}
+
 backup_path() {
   local path="$1"
   local stamp
@@ -46,9 +149,8 @@ backup_path() {
   echo "$backup"
 }
 
-# Fills STOW_CONFLICTS with the paths stow would refuse to overwrite. A dry
-# run (--no) lists them all at once. Stow phrases conflicts two ways, so match
-# both. Any other failure returns 1 and leaves stow's output in STOW_ERROR.
+# Sets STOW_CONFLICTS to the files blocking stow. Any other failure returns 1 with
+# stow's output in STOW_ERROR.
 detect_stow_conflicts() {
   local target="$1"
   local output=""
@@ -57,7 +159,6 @@ detect_stow_conflicts() {
   STOW_CONFLICTS=()
   STOW_ERROR=""
 
-  # Inside the if so a non-zero exit doesn't trip set -e.
   if output="$(stow --dir="$DOTFILES_DIR" --target="$target" --restow --no . 2>&1 >/dev/null)"; then
     return 0
   fi
@@ -85,72 +186,11 @@ detect_stow_conflicts_or_exit() {
   fi
 }
 
-require_apple_silicon_macos() {
-  if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
-    error "These dotfiles only support Apple Silicon MacOS."
-    exit 1
-  fi
-}
-
-# git ships with the Command Line Tools. xcode-select --install only opens an
-# installer window and returns, so stop and ask for a re-run.
-require_command_line_tools() {
-  info "Checking for Command Line Tools..."
-  if xcode-select -p &>/dev/null; then
-    success "Command Line Tools are installed"
-    return
-  fi
-
-  xcode-select --install
-  error "Command Line Tools are not installed. Finish the installer that just opened, then re-run this script."
-  exit 1
-}
-
-init_submodules() {
-  info "Fetching zsh plugins and prompt..."
-  git -C "$DOTFILES_DIR" submodule update --init --recursive
-  success "Submodules ready"
-}
-
-install_homebrew() {
-  info "Checking for Homebrew..."
-  # Look for the binary itself. brew isn't on PATH until .zprofile runs, so
-  # `command -v brew` would miss an existing install and reinstall it.
-  if [ -x /opt/homebrew/bin/brew ]; then
-    eval "$(/opt/homebrew/bin/brew shellenv)"
-    success "Homebrew is already installed"
-    return
-  fi
-
-  info "Installing Homebrew..."
-  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-
-  eval "$(/opt/homebrew/bin/brew shellenv)"
-
-  if ! command -v brew &>/dev/null; then
-    error "Homebrew installation failed: brew not found on PATH"
-    exit 1
-  fi
-
-  success "Homebrew installation complete"
-}
-
-# stow links the dotfiles and fnm installs Node. Install them on their own so
-# a failed Brewfile entry can't leave either one missing.
-install_required_packages() {
-  info "Installing stow and fnm..."
-  brew install stow fnm
-  success "stow and fnm installed"
-}
-
 ensure_real_dirs() {
   local target="$1"
   local dir
 
   for dir in "${REAL_DIRS[@]}"; do
-    # An earlier run linked this whole directory to the repo. Deleting the
-    # symlink isn't enough: files apps wrote through it are in the repo now and
-    # would be linked straight back.
     if [ -L "$target/$dir" ]; then
       error "$target/$dir is a symlink, so writes to it land in the repo."
       error "Unstow with: stow --dir=\"$DOTFILES_DIR\" --target=\"$target\" -D ."
@@ -161,9 +201,6 @@ ensure_real_dirs() {
   done
 }
 
-# One real file where a symlink should go makes stow abort everything. Apps
-# opened before bootstrapping (e.g. Ghostty) leave these behind, so back them
-# up without asking.
 resolve_stow_conflicts() {
   local target="$1"
   local path
@@ -183,8 +220,7 @@ resolve_stow_conflicts() {
     success "Backup complete: $backup created"
   done
 
-  # Check once more instead of looping: anything left is a conflict the parser
-  # doesn't recognise, so name it rather than let stow abort.
+  # Don't loop: backing up again won't clear anything still left.
   detect_stow_conflicts_or_exit "$target"
   if [ "${#STOW_CONFLICTS[@]}" -ne 0 ]; then
     error "Files still block symlinking after backing up:"
@@ -206,16 +242,12 @@ stow_dotfiles() {
   success "Dotfiles symlinked"
 }
 
-# The identity goes in ~/.gitconfig, which git reads after ~/.config/git/config.
-# The file must exist even without one: otherwise git config --global writes
-# to ~/.config/git/config, which is a symlink into the repo.
 configure_git_identity() {
   local gitconfig="$HOME/.gitconfig"
   local git_name
   local git_email
 
   info "Checking for local git identity..."
-  touch "$gitconfig"
   git_name="$(git config --file "$gitconfig" --get user.name || true)"
   git_email="$(git config --file "$gitconfig" --get user.email || true)"
 
@@ -237,7 +269,6 @@ configure_git_identity() {
     read -r -p "Enter your git author email: " git_email
   done
 
-  # git config quotes the values; a heredoc would break on ; # " or \.
   git config --file "$gitconfig" user.name "$git_name"
   git config --file "$gitconfig" user.email "$git_email"
 
@@ -251,6 +282,13 @@ generate_github_ssh_key() {
   info "Checking for existing GitHub SSH key..."
   if [ -f "$HOME/.ssh/github" ]; then
     success "GitHub SSH key already exists"
+    return
+  fi
+
+  # ssh-keygen would overwrite this public key.
+  if [ -e "$HOME/.ssh/github.pub" ]; then
+    error "$HOME/.ssh/github.pub exists without its private key, so no key was generated."
+    error "Move it aside, then re-run ./bootstrap.sh."
     return
   fi
 
@@ -280,7 +318,6 @@ generate_github_ssh_key() {
   chmod 700 "$HOME/.ssh"
   ssh-keygen -t ed25519 -C "$github_email" -f "$HOME/.ssh/github"
 
-  # Not fatal: the key is still usable, and AddKeysToAgent loads it on first use.
   if ! ssh-add --apple-use-keychain "$HOME/.ssh/github"; then
     error "Could not add the key to the agent; ssh will add it on first use."
   fi
@@ -291,8 +328,7 @@ generate_github_ssh_key() {
   cat "$HOME/.ssh/github.pub"
 }
 
-# Separate from key generation so a re-run still writes the block if an earlier
-# run stopped after creating the key.
+# Separate from key generation so a re-run can finish an interrupted setup.
 configure_github_ssh_host() {
   local ssh_config="$HOME/.ssh/config"
 
@@ -301,8 +337,7 @@ configure_github_ssh_host() {
   fi
 
   info "Checking GitHub SSH config..."
-  # Ask ssh which keys github.com resolves to, rather than grepping for the
-  # key: an IdentityFile under another Host alias doesn't apply to github.com.
+  # ssh -G ignores IdentityFile entries for other hosts.
   if ssh -G -F "$ssh_config" github.com </dev/null 2>/dev/null |
     grep -Eqx "identityfile (~|$HOME)/\.ssh/github"; then
     success "GitHub SSH config already uses ~/.ssh/github"
@@ -318,8 +353,6 @@ Host github.com
 EOF
 )"
 
-  # ssh uses the first value it finds, so a block appended after an existing
-  # github.com block would be ignored.
   if grep -Eiq '^[[:space:]]*Host[[:space:]]+(.*[[:space:]])?github\.com([[:space:]]|$)' "$ssh_config" 2>/dev/null; then
     error "$ssh_config already has a github.com Host block, so it was left unchanged."
     error "Make sure that block uses the new key, for example:"
@@ -332,18 +365,14 @@ EOF
   success "GitHub SSH config written to $ssh_config"
 }
 
-# Not fatal: one failed entry (a cask download, a cancelled sudo prompt) fails
-# brew bundle, and later steps don't need the rest.
 install_homebrew_packages() {
   info "Installing Homebrew packages..."
-  # Homebrew won't load formulae from third-party taps until they're trusted.
-  # Trusting by name works before the tap is added.
+  # Homebrew won't load third-party formulae until they're trusted.
   if ! brew trust --formula anomalyco/tap/opencode-v2; then
     BUNDLE_FAILED=true
     error "Could not trust anomalyco/tap/opencode-v2; brew bundle will fail to install it."
   fi
-  # --no-upgrade: a re-run only installs what's missing. Upgrading would quit
-  # running apps to replace them; that's for `brew upgrade`.
+  # Upgrading casks can quit running apps.
   if ! brew bundle install --no-upgrade --file="$DOTFILES_DIR/Brewfile"; then
     BUNDLE_FAILED=true
     error "Some Homebrew packages failed to install. Continuing with the remaining steps."
@@ -368,8 +397,7 @@ install_node() {
   success "Node installation complete ($(node --version))"
 }
 
-# Homebrew won't install tap formulae with outdated Command Line Tools, and a
-# run doesn't update them, so flag it here rather than midway through bundle.
+# Homebrew won't install tap formulae with outdated Command Line Tools.
 check_command_line_tools() {
   local version
   local latest
@@ -380,7 +408,7 @@ check_command_line_tools() {
     return
   fi
 
-  # No version when xcode-select points at full Xcode instead.
+  # Empty when full Xcode is used instead.
   if version="$(pkgutil --pkg-info=com.apple.pkg.CLTools_Executables 2>/dev/null | awk '/^version:/ { print $2 }')" && [ -n "$version" ]; then
     echo "  installed: $version"
   else
@@ -397,14 +425,30 @@ check_command_line_tools() {
   echo "  install with: sudo softwareupdate --install $(printf '%q' "$latest")"
 }
 
+check_linux_commands() {
+  local missing
+
+  info "Required commands:"
+  missing="$(missing_commands "${LINUX_COMMANDS[@]}")"
+  if [ -z "$missing" ]; then
+    echo "  ${LINUX_COMMANDS[*]} installed"
+    return
+  fi
+  echo "  missing: $missing; a run would stop until they're installed"
+}
+
 check_submodules() {
   local status
   local stale
 
   info "Submodules:"
+  if ! has_command git; then
+    echo "  git is not installed; submodules are checked once it is"
+    return
+  fi
   status="$(git -C "$DOTFILES_DIR" submodule status)"
 
-  # '-' means not initialised, '+' means on a different commit than recorded.
+  # '-' means not initialised, '+' means on a different commit.
   stale="$(printf '%s\n' "$status" | grep -c '^[-+]' || true)"
   if [ "$stale" -eq 0 ]; then
     echo "  all at their recorded commit"
@@ -424,8 +468,7 @@ check_homebrew_packages() {
     return
   fi
 
-  # Skip auto-update, which can make the check take minutes. --no-upgrade
-  # matches a run, which doesn't upgrade outdated entries.
+  # Auto-update can take minutes.
   if output="$(HOMEBREW_NO_AUTO_UPDATE=1 brew bundle check --no-upgrade --file="$DOTFILES_DIR/Brewfile" --verbose 2>&1)"; then
     echo "  all installed"
     return
@@ -440,12 +483,12 @@ check_node() {
   local version
 
   info "Node:"
-  if ! command -v fnm &>/dev/null; then
+  if ! has_command fnm; then
     echo "  fnm is not installed; a run would install it and the latest LTS Node"
     return
   fi
 
-  # fnm current needs fnm env, which writes a multishell dir; fnm default doesn't.
+  # fnm current needs fnm env, which writes to disk; fnm default doesn't.
   if version="$(fnm default 2>/dev/null)" && [ -n "$version" ]; then
     echo "  installed: $version"
   else
@@ -453,7 +496,6 @@ check_node() {
   fi
 }
 
-# Mirrors ensure_real_dirs, which stops a run when any of these is a symlink.
 check_real_dirs() {
   local target="${1:-$HOME}"
   local dir
@@ -477,8 +519,8 @@ check_stow_conflicts() {
   local path
 
   info "Files that would be backed up before symlinking:"
-  if ! command -v stow &>/dev/null; then
-    echo "  stow is not installed; conflicts are checked once Homebrew installs it"
+  if ! has_command stow; then
+    echo "  stow is not installed; conflicts are checked once it is"
     return
   fi
 
@@ -509,8 +551,14 @@ check_prompts() {
     echo "  git identity: would prompt for name and email"
   fi
 
+  if [ "$PLATFORM" != macos ]; then
+    return
+  fi
+
   if [ -f "$target/.ssh/github" ]; then
     echo "  GitHub SSH key: already exists"
+  elif [ -e "$target/.ssh/github.pub" ]; then
+    echo "  GitHub SSH key: ~/.ssh/github.pub exists without its private key; a run would skip it"
   else
     echo "  GitHub SSH key: would prompt to generate one"
   fi
@@ -523,19 +571,26 @@ run_check() {
   info "Check mode: reporting what a run would change, changing nothing."
   echo
 
-  # Puts brew, stow and fnm on PATH for every check below. Only changes this
-  # process's environment.
-  if [ -x /opt/homebrew/bin/brew ]; then
-    eval "$(/opt/homebrew/bin/brew shellenv)"
-  fi
+  case "$PLATFORM" in
+    macos)
+      if [ -x /opt/homebrew/bin/brew ]; then
+        eval "$(/opt/homebrew/bin/brew shellenv)"
+      fi
 
-  check_command_line_tools
-  echo
-  check_submodules
-  echo
-  check_homebrew_packages
-  echo
-  check_node
+      check_command_line_tools
+      echo
+      check_submodules
+      echo
+      check_homebrew_packages
+      echo
+      check_node
+      ;;
+    linux)
+      check_linux_commands
+      echo
+      check_submodules
+      ;;
+  esac
   echo
   check_real_dirs "$target"
   echo
@@ -550,6 +605,10 @@ Usage: ${0##*/} [--check]
 
   --check     Report what a run would change, without changing anything.
   -h, --help  Show this help.
+
+On macOS, a run installs Homebrew and the Brewfile, links the dotfiles, and sets
+up Node and GitHub access. On Linux, it only links the dotfiles: install git,
+stow and zsh first.
 EOF
 }
 
@@ -575,25 +634,37 @@ parse_args() {
 
 main() {
   parse_args "$@"
-  require_apple_silicon_macos
+  detect_platform
 
   if [ "$CHECK_MODE" = true ]; then
-    run_check
+    run_check "$HOME"
     exit 0
   fi
 
-  require_command_line_tools
-  init_submodules
-  install_homebrew
-  install_required_packages
-  stow_dotfiles
-  configure_git_identity
-  generate_github_ssh_key
-  configure_github_ssh_host
-  install_homebrew_packages
-  install_node
+  case "$PLATFORM" in
+    macos)
+      require_command_line_tools
+      init_submodules
+      install_homebrew
+      install_required_packages
+      ;;
+    linux)
+      require_linux_commands
+      init_submodules
+      ;;
+  esac
 
-  # The key was printed before brew bundle, so it has likely scrolled away.
+  stow_dotfiles "$HOME"
+  configure_git_identity
+
+  if [ "$PLATFORM" = macos ]; then
+    generate_github_ssh_key
+    configure_github_ssh_host
+    install_homebrew_packages
+    install_node
+  fi
+
+  # Repeated here because brew bundle's output buries the first message.
   if [ "$SSH_KEY_CREATED" = true ]; then
     info "Remember to add your SSH key at https://github.com/settings/ssh/new"
     info "Copy it with: pbcopy < ~/.ssh/github.pub"
@@ -608,7 +679,7 @@ main() {
   success "Bootstrap complete! Please reload your terminal."
 }
 
-# Skipped when sourced, so single functions can be tested without a full run.
+# Don't run when sourced, so functions can be tested.
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   main "$@"
 fi
