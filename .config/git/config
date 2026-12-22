@@ -1,3 +1,0 @@
-[core]
-	editor = code
-; Identity lives in the untracked ~/.gitconfig, written by bootstrap.sh.

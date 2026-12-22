@@ -1,2 +1,6 @@
+if [[ $OSTYPE == darwin* ]]; then
+  # macOS crontab can't run an editor with arguments, like "code --wait".
+  alias crontab="EDITOR=nano VISUAL=nano crontab"
+fi
 alias ls="ls --color=auto"
 alias reload="exec zsh"

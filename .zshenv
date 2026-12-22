@@ -3,9 +3,13 @@ export XDG_DATA_HOME="$HOME/.local/share"
 export XDG_STATE_HOME="$HOME/.local/state"
 export XDG_CACHE_HOME="$HOME/.cache"
 
-# Editor
-export EDITOR="code"
-export VISUAL="code"
+if [[ $OSTYPE == darwin* ]]; then
+  # --wait lets Git wait for the tab to close.
+  export EDITOR="code --wait"
+else
+  export EDITOR="nano"
+fi
+export VISUAL="$EDITOR"
 
 export ZDOTDIR="$XDG_CONFIG_HOME/zsh"
 
